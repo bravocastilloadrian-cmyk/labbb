@@ -4,9 +4,12 @@ import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import java.io.FileInputStream;
+import java.io.InputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.text.Normalizer;
 import java.util.Locale;
 import java.util.Scanner;
@@ -83,18 +86,76 @@ public class BuscadorAlumnos {
         return encontrados;
     }
 
-    public static void main(String[] args) {
-        Scanner sc = new Scanner(System.in);
+    private static final class RecursoExcel {
+        private final InputStream entrada;
+        private final String descripcion;
 
-        // Busca primero lab_3GM2.xlsx; si no existe, usa Reporte_Alumnos.xlsx
-        Path rutaArchivo = Path.of("lab_3GM2.xlsx");
-        if (!Files.exists(rutaArchivo)) {
-            rutaArchivo = Path.of("Reporte_Alumnos.xlsx");
+        private RecursoExcel(InputStream entrada, String descripcion) {
+            this.entrada = entrada;
+            this.descripcion = descripcion;
+        }
+    }
+
+    static RecursoExcel cargarArchivoExcel(String[] args) throws IOException {
+        if (args.length > 0) {
+            Path solicitado = Path.of(args[0]).toAbsolutePath().normalize();
+            if (Files.isRegularFile(solicitado)) {
+                return new RecursoExcel(new FileInputStream(solicitado.toFile()),
+                        solicitado.toString());
+            }
+            throw new IOException("No se encontró el archivo indicado: " + solicitado);
         }
 
-        try (FileInputStream archivo = new FileInputStream(rutaArchivo.toFile());
-             Workbook workbook = new XSSFWorkbook(archivo)) {
+        Path directorioTrabajo = Path.of("").toAbsolutePath().normalize();
+        for (String nombre : new String[]{"lab_3GM2.xlsx", "Reporte_Alumnos.xlsx"}) {
+            Path candidato = directorioTrabajo.resolve(nombre);
+            if (Files.isRegularFile(candidato)) {
+                return new RecursoExcel(new FileInputStream(candidato.toFile()),
+                        candidato.toString());
+            }
+        }
 
+        try {
+            URI codigo = BuscadorAlumnos.class.getProtectionDomain()
+                    .getCodeSource().getLocation().toURI();
+            Path origen = Path.of(codigo).toAbsolutePath().normalize();
+            Path directorioJar = Files.isRegularFile(origen) ? origen.getParent() : origen;
+            if (directorioJar != null) {
+                for (String nombre : new String[]{"lab_3GM2.xlsx", "Reporte_Alumnos.xlsx"}) {
+                    Path candidato = directorioJar.resolve(nombre);
+                    if (Files.isRegularFile(candidato)) {
+                        return new RecursoExcel(new FileInputStream(candidato.toFile()),
+                                candidato.toString());
+                    }
+                }
+            }
+        } catch (URISyntaxException e) {
+            throw new IOException("No se pudo localizar la ubicación del programa.", e);
+        }
+
+        InputStream incluido = BuscadorAlumnos.class.getResourceAsStream("/Reporte_Alumnos.xlsx");
+        if (incluido != null) {
+            return new RecursoExcel(incluido, "Reporte_Alumnos.xlsx (incluido en el programa)");
+        }
+
+        throw new IOException("No se encontró lab_3GM2.xlsx ni Reporte_Alumnos.xlsx. "
+                + "Coloca uno junto al ejecutable o indica su ruta como primer argumento.");
+    }
+
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        RecursoExcel recurso;
+        try {
+            recurso = cargarArchivoExcel(args);
+        } catch (IOException e) {
+            System.err.println(e.getMessage());
+            sc.close();
+            return;
+        }
+
+        try (InputStream archivo = recurso.entrada;
+             Workbook workbook = new XSSFWorkbook(archivo)) {
+            String rutaArchivo = recurso.descripcion;
             Sheet hoja = workbook.getSheetAt(0);
             Row encabezados = hoja.getRow(0);
             if (encabezados == null) {
@@ -235,7 +296,7 @@ public class BuscadorAlumnos {
             }
 
         } catch (IOException e) {
-            System.err.println("No se pudo leer el archivo " + rutaArchivo + ": " + e.getMessage());
+            System.err.println("No se pudo leer el archivo " + recurso.descripcion + ": " + e.getMessage());
         }
 
         sc.close();
